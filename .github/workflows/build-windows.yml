@@ -1,0 +1,57 @@
+name: Build PalfinFlix Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [Legacy, Modern]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project
+        id: project
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter "PalfinFlix_Windows_DualBuild*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Project ZIP not found" }
+
+          $dest = "$env:RUNNER_TEMP\palfin-project"
+          Expand-Archive -Path $zip.FullName -DestinationPath $dest -Force
+
+          $packages = Get-ChildItem -Path $dest -Filter "package.json" -Recurse -File
+          $match = $packages | Where-Object {
+            $_.Directory.Name -eq "${{ matrix.edition }}"
+          } | Select-Object -First 1
+
+          if (-not $match) {
+            throw "package.json for ${{ matrix.edition }} not found"
+          }
+
+          "project_dir=$($match.Directory.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        run: npm install
+
+      - name: Build EXE
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        run: npm run dist
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: PalfinFlix-${{ matrix.edition }}-Windows
+          path: ${{ steps.project.outputs.project_dir }}/release/*.exe
+          if-no-files-found: error
